@@ -12,7 +12,7 @@ On the Mac:
 python3 connector.py
 ```
 
-This opens the **Mac window** in your browser (`http://localhost:8765/mac`). Scan
+This opens the **Mac window** in your browser (`http://127.0.0.1:8765/mac`, or the port it prints). Scan
 the QR code there with the phone's camera to open the **phone page**. Pairing
 lasts, so you only scan once; add the phone page to the home screen for quick access.
 
@@ -34,7 +34,7 @@ The phone page can also push text to the Mac clipboard, or show the Mac clipboar
 | Flag | Meaning |
 | --- | --- |
 | `--dir PATH` | Folder for received files (remembered) |
-| `--port N` | Port (default `8765`) |
+| `--port N` | Port. Default: the one used last time, starting at `8765`; if another program has taken it, the next free one |
 | `--no-open` | Do not open the Mac window automatically |
 | `--no-notify` | No macOS notification when a file arrives |
 | `--new-token` | Unpair every phone and create a new pairing link |
