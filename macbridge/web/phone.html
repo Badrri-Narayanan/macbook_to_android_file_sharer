@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#14181f">
+<title>Mac Bridge</title>
+<style>
+  :root { color-scheme: dark; --bg:#14181f; --card:#1e242e; --line:#2e3644; --text:#e8ecf2;
+          --dim:#93a0b4; --accent:#5aa9ff; --ok:#5fd38d; --bad:#ff7a7a; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:16px; background:var(--bg); color:var(--text);
+         font:16px/1.4 system-ui, -apple-system, Roboto, sans-serif; }
+  main { max-width:640px; margin:0 auto; }
+  h1 { font-size:20px; margin:4px 0 16px; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:0 0 12px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:16px; }
+  button, .pick { display:block; width:100%; padding:14px; border:0; border-radius:10px; background:var(--accent);
+         color:#08111d; font:inherit; font-weight:600; text-align:center; cursor:pointer; }
+  button.plain { background:transparent; color:var(--accent); border:1px solid var(--line); }
+  input[type=file] { display:none; }
+  textarea { width:100%; min-height:84px; padding:10px; border-radius:10px; border:1px solid var(--line);
+         background:var(--bg); color:var(--text); font:inherit; resize:vertical; }
+  .row { display:flex; gap:10px; margin-top:10px; }
+  .row > * { flex:1; }
+  ul { list-style:none; margin:0; padding:0; }
+  li { padding:10px 0; border-top:1px solid var(--line); }
+  li:first-child { border-top:0; }
+  li a { color:var(--text); text-decoration:none; display:flex; justify-content:space-between; gap:12px; }
+  .name { overflow-wrap:anywhere; }
+  .meta { color:var(--dim); font-size:13px; white-space:nowrap; }
+  .bar { height:4px; background:var(--line); border-radius:2px; margin-top:6px; overflow:hidden; }
+  .bar i { display:block; height:100%; width:0; background:var(--accent); }
+  .done .bar i { background:var(--ok); } .fail .bar i { background:var(--bad); }
+  .fail .meta { color:var(--bad); }
+  .empty, .hint { color:var(--dim); font-size:14px; }
+  .hint { margin:12px 0 0; font-size:13px; }
+  #uploads:empty { display:none; } #uploads { margin-top:12px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Mac Bridge</h1>
+
+  <section>
+    <h2>Send to Mac</h2>
+    <label class="pick">Choose files<input id="pick" type="file" multiple></label>
+    <ul id="uploads"></ul>
+  </section>
+
+  <section>
+    <h2>Get from Mac</h2>
+    <ul id="files"><li class="empty">Loading…</li></ul>
+    <p class="hint">Files save to this phone's Downloads folder. To pick the folder each time, turn on
+      Chrome menu → Settings → Downloads → <b>Ask where to save files</b>.</p>
+  </section>
+
+  <section>
+    <h2>Text and clipboard</h2>
+    <textarea id="clip" placeholder="Type or paste text, links, codes…"></textarea>
+    <div class="row">
+      <button id="clipSend">Copy to Mac</button>
+      <button id="clipGet" class="plain">Show Mac clipboard</button>
+    </div>
+    <div id="clipMsg" class="meta" style="margin-top:8px"></div>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+
+function size(n) {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return (i ? n.toFixed(1) : n) + ' ' + units[i];
+}
+
+async function refresh() {
+  let files;
+  try { files = await (await fetch('/api/files')).json(); } catch (e) { return; }
+  const list = $('files');
+  list.textContent = '';
+  if (!files.length) {
+    const li = document.createElement('li');
+    li.className = 'empty';
+    li.textContent = 'Nothing waiting. Add files in the Mac window to send them here.';
+    list.append(li);
+    return;
+  }
+  for (const f of files) {
+    const li = document.createElement('li'), a = document.createElement('a');
+    const name = document.createElement('span'), meta = document.createElement('span');
+    a.href = '/dl/' + f.id;
+    a.download = f.name;
+    name.className = 'name'; name.textContent = f.name;
+    meta.className = 'meta'; meta.textContent = size(f.size);
+    a.append(name, meta); li.append(a); list.append(li);
+  }
+}
+
+function upload(file) {
+  const li = document.createElement('li');
+  const head = document.createElement('div'), name = document.createElement('span');
+  const meta = document.createElement('span'), bar = document.createElement('div'), fill = document.createElement('i');
+  head.style.cssText = 'display:flex;justify-content:space-between;gap:12px';
+  name.className = 'name'; name.textContent = file.name;
+  meta.className = 'meta'; meta.textContent = 'waiting';
+  bar.className = 'bar'; bar.append(fill); head.append(name, meta); li.append(head, bar);
+  $('uploads').prepend(li);
+  return () => new Promise(resolve => {
+    const x = new XMLHttpRequest(), started = Date.now();
+    const fail = why => { li.className = 'fail'; meta.textContent = why; resolve(); };
+    x.open('PUT', '/up/' + encodeURIComponent(file.name));
+    x.upload.onprogress = e => {
+      if (!e.lengthComputable) return;
+      fill.style.width = (100 * e.loaded / e.total) + '%';
+      const secs = (Date.now() - started) / 1000;
+      meta.textContent = size(e.loaded) + ' / ' + size(e.total) + (secs > 1 ? ' · ' + size(e.loaded / secs) + '/s' : '');
+    };
+    x.onload = () => {
+      if (x.status !== 200) return fail(x.responseText || ('error ' + x.status));
+      li.className = 'done'; fill.style.width = '100%'; meta.textContent = size(file.size) + ' · sent';
+      resolve();
+    };
+    x.onerror = () => fail('connection lost');
+    x.send(file);
+  });
+}
+
+let queue = Promise.resolve();
+$('pick').addEventListener('change', e => {
+  for (const file of e.target.files) {
+    const start = upload(file);
+    queue = queue.then(start).then(refresh);
+  }
+  e.target.value = '';
+});
+
+$('clipSend').addEventListener('click', async () => {
+  const r = await fetch('/api/clip', { method: 'POST', body: $('clip').value }).catch(() => null);
+  $('clipMsg').textContent = r && r.ok ? 'Copied to the Mac clipboard.' : 'Could not reach the Mac.';
+});
+$('clipGet').addEventListener('click', async () => {
+  const r = await fetch('/api/clip').catch(() => null);
+  if (!r || !r.ok) { $('clipMsg').textContent = 'Could not reach the Mac.'; return; }
+  $('clip').value = await r.text();
+  $('clip').select();
+  $('clipMsg').textContent = 'Mac clipboard shown above.';
+});
+
+refresh();
+setInterval(() => { if (!document.hidden) refresh(); }, 2000);
+</script>
+</body>
+</html>

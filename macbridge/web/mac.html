@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mac Bridge</title>
+<style>
+  :root { color-scheme: dark; --bg:#14181f; --card:#1e242e; --line:#2e3644; --text:#e8ecf2;
+          --dim:#93a0b4; --accent:#5aa9ff; --ok:#5fd38d; --bad:#ff7a7a; }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--text);
+         font:15px/1.45 system-ui, -apple-system, sans-serif; }
+  main { max-width:1040px; margin:0 auto; display:grid; grid-template-columns:320px 1fr; gap:20px; align-items:start; }
+  @media (max-width:800px) { main { grid-template-columns:1fr; } }
+  h1 { font-size:22px; margin:0 0 20px; max-width:1040px; margin-inline:auto; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:0 0 12px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px; margin-bottom:20px; }
+  button { padding:9px 14px; border:0; border-radius:8px; background:var(--accent); color:#08111d;
+           font:inherit; font-weight:600; cursor:pointer; }
+  button.plain { background:transparent; color:var(--accent); border:1px solid var(--line); }
+  button.x { background:transparent; color:var(--dim); padding:2px 8px; font-size:18px; }
+  input[type=text] { width:100%; padding:9px 10px; border-radius:8px; border:1px solid var(--line);
+           background:var(--bg); color:var(--text); font:13px ui-monospace, Menlo, monospace; }
+  #qr { background:#fff; border-radius:10px; padding:6px; line-height:0; }
+  #qr svg { width:100%; height:auto; }
+  #link { display:block; margin-top:10px; font:12px ui-monospace, Menlo, monospace; color:var(--dim); overflow-wrap:anywhere; }
+  .row { display:flex; gap:8px; margin-top:10px; flex-wrap:wrap; }
+  .dim { color:var(--dim); font-size:13px; }
+  #drop { border:2px dashed var(--line); border-radius:12px; padding:26px 16px; text-align:center; color:var(--dim); }
+  #drop.over { border-color:var(--accent); color:var(--text); background:rgba(90,169,255,.08); }
+  #drop button { margin-top:10px; }
+  ul { list-style:none; margin:0; padding:0; }
+  li { padding:10px 0; border-top:1px solid var(--line); }
+  ul > li:first-child { border-top:0; }
+  #outbox:not(:empty) { margin-top:12px; }
+  .line { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+  .name { overflow-wrap:anywhere; }
+  .meta { color:var(--dim); font-size:13px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .tag { display:inline-block; font-size:11px; font-weight:600; padding:1px 7px; border-radius:99px;
+         border:1px solid var(--line); color:var(--dim); margin-right:8px; white-space:nowrap; }
+  .bar { height:5px; background:var(--line); border-radius:3px; margin-top:7px; overflow:hidden; }
+  .bar i { display:block; height:100%; background:var(--accent); }
+  .done .bar i { background:var(--ok); } .failed .bar i { background:var(--bad); } .failed .meta { color:var(--bad); }
+  #msg { min-height:18px; margin-top:8px; }
+</style>
+</head>
+<body>
+<h1>Mac Bridge</h1>
+<main>
+  <div>
+    <section>
+      <h2>Connect your phone</h2>
+      <div id="qr"></div>
+      <span id="link"></span>
+      <p class="dim" style="margin:10px 0 0">Scan with the phone's camera while on the same Wi-Fi. You only need to do this once.</p>
+    </section>
+    <section>
+      <h2>Save received files to</h2>
+      <input id="dir" type="text" spellcheck="false">
+      <div class="row">
+        <button id="dirSave">Save</button>
+        <button id="dirPick" class="plain">Browse…</button>
+        <button id="dirOpen" class="plain">Open in Finder</button>
+      </div>
+      <div id="msg" class="dim"></div>
+    </section>
+  </div>
+  <div>
+    <section>
+      <h2>Send to phone</h2>
+      <div id="drop">Drop files here<br><button id="pick">Choose files…</button></div>
+      <ul id="outbox"></ul>
+    </section>
+    <section>
+      <h2>Transfers</h2>
+      <ul id="transfers"><li class="dim">No transfers yet.</li></ul>
+    </section>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const HEAD = { 'X-Bridge': '1' };
+const post = (path, body) => fetch(path, { method: 'POST', headers: HEAD, body: body ? JSON.stringify(body) : null });
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+function size(n) {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  return (i ? n.toFixed(1) : Math.round(n)) + ' ' + units[i];
+}
+
+let shownLink = '', shownDir = null;
+
+function render(s) {
+  if (s.link !== shownLink) { shownLink = s.link; $('qr').innerHTML = s.qr; $('link').textContent = s.link; }
+  if (s.save_dir !== shownDir && document.activeElement !== $('dir')) { shownDir = s.save_dir; $('dir').value = s.save_dir; }
+
+  const outbox = $('outbox');
+  outbox.textContent = '';
+  for (const f of s.outbox) {
+    const li = el('li'), line = el('div', 'line'), right = el('span', 'line');
+    const x = el('button', 'x', '×');
+    x.title = 'Stop offering this file';
+    x.onclick = () => post('/mac/remove', { id: f.id }).then(poll);
+    right.append(el('span', 'meta', size(f.size)), x);
+    line.append(el('span', 'name', f.name), right);
+    li.append(line); outbox.append(li);
+  }
+
+  const list = $('transfers');
+  list.textContent = '';
+  if (!s.transfers.length) list.append(el('li', 'dim', 'No transfers yet.'));
+  for (const t of s.transfers) {
+    const li = el('li', t.state), line = el('div', 'line'), left = el('span'), bar = el('div', 'bar'), fill = el('i');
+    left.append(el('span', 'tag', t.dir === 'in' ? 'Phone → Mac' : 'Mac → Phone'), el('span', 'name', t.name));
+    const speed = t.elapsed > 0.3 ? ' · ' + size(t.done / t.elapsed) + '/s' : '';
+    let meta = size(t.done) + ' / ' + size(t.total) + speed;
+    if (t.state === 'done') meta = size(t.total) + ' · done';
+    if (t.state === 'failed') meta = 'interrupted at ' + size(t.done);
+    fill.style.width = (t.total ? 100 * t.done / t.total : 100) + '%';
+    bar.append(fill); line.append(left, el('span', 'meta', meta)); li.append(line, bar); list.append(li);
+  }
+}
+
+async function poll() {
+  try { render(await (await fetch('/mac/state')).json()); } catch (e) {}
+}
+
+async function setDir(response) {
+  const r = await response;
+  const text = await r.text();
+  shownDir = null;
+  $('msg').textContent = r.ok ? (text ? 'Saving to ' + text : '') : text;
+  poll();
+}
+$('dirSave').onclick = () => setDir(post('/mac/save-dir', { path: $('dir').value }));
+$('dirPick').onclick = () => setDir(post('/mac/pick-folder'));
+$('dirOpen').onclick = () => post('/mac/reveal');
+$('dir').addEventListener('keydown', e => { if (e.key === 'Enter') { $('dirSave').click(); $('dir').blur(); } });
+$('pick').onclick = () => post('/mac/pick-files').then(poll);
+
+const drop = $('drop');
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => e.preventDefault());
+drop.addEventListener('dragenter', () => drop.classList.add('over'));
+drop.addEventListener('dragover', () => drop.classList.add('over'));
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', async e => {
+  drop.classList.remove('over');
+  for (const file of e.dataTransfer.files) {
+    await fetch('/mac/stage/' + encodeURIComponent(file.name), { method: 'PUT', headers: HEAD, body: file }).catch(() => {});
+    poll();
+  }
+});
+
+poll();
+setInterval(poll, 500);
+</script>
+</body>
+</html>
